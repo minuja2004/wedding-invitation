@@ -6,7 +6,7 @@ import { Ornament, Petals } from './Artwork'
 const endpoint = import.meta.env.VITE_RSVP_API_URL?.replace(/\/+$/, '')
 const MAX_GUESTS = Math.min(4, Number(weddingConfig.maxGuests) || 4)
 const GUEST_OPTIONS = Array.from({ length: MAX_GUESTS }, (_, index) => index + 1)
-const WHATSAPP_DISPLAY = weddingConfig.whatsappPhone || '+94 77 377 5701'
+const WHATSAPP_DISPLAY = weddingConfig.whatsappPhone || '+39 388 853 8930'
 const WHATSAPP_DIGITS = WHATSAPP_DISPLAY.replace(/\D/g, '')
 
 function buildWhatsAppUrl(guests: number, guestNames: string[], note: string) {
