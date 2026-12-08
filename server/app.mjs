@@ -12,14 +12,39 @@ const limiter = (limit) => rateLimit({
   message: { message: 'Too many requests. Please wait a minute and try again.' },
 })
 
-export function createApp({ store, origins = [], adminToken, trustProxy = 0, clock = Date.now } = {}) {
+const MAX_TRACKED_NOTIFICATIONS = 5000
+
+function payloadSignature(value) {
+  return JSON.stringify({
+    guests: value.guests,
+    guestNames: value.guestNames,
+    message: value.message,
+  })
+}
+
+export function createApp({ store, mailer, origins = [], adminToken, trustProxy = 0, clock = Date.now } = {}) {
   const app = express()
+  const sentRecords = new Map()
+  const inFlightRequests = new Map()
+
+  function rememberNotification(requestId, signature, notified) {
+    if (sentRecords.size >= MAX_TRACKED_NOTIFICATIONS && !sentRecords.has(requestId)) {
+      const oldestKey = sentRecords.keys().next().value
+      if (oldestKey !== undefined) sentRecords.delete(oldestKey)
+    }
+    sentRecords.set(requestId, { signature, notified })
+  }
+
   app.disable('x-powered-by')
   app.set('trust proxy', trustProxy)
   app.use(helmet())
   app.get('/health', async (_request, response) => {
     await store?.ping?.()
-    response.json({ ready: true, storage: store ? 'connected' : 'demo' })
+    response.json({
+      ready: true,
+      storage: store ? 'connected' : 'none',
+      email: mailer ? 'configured' : 'unconfigured',
+    })
   })
   app.use('/api', (_request, response, next) => {
     response.set('Cache-Control', 'no-store')
@@ -39,19 +64,121 @@ export function createApp({ store, origins = [], adminToken, trustProxy = 0, clo
     }
     next()
   }, publicCors)
+
   app.get('/api/rsvp/status', limiter(120), (_request, response) => {
     const serverTime = clock()
-    response.json({ configured: Boolean(store), closed: isClosed(serverTime), closesAt: wedding.rsvpClosesAt, serverTime })
+    response.json({
+      configured: Boolean(mailer),
+      storage: Boolean(store),
+      closed: isClosed(serverTime),
+      closesAt: wedding.rsvpClosesAt,
+      serverTime,
+    })
   })
+
   app.post('/api/rsvp', limiter(12), express.json({ limit: '8kb' }), async (request, response) => {
     const now = clock()
     if (isClosed(now)) return response.status(410).json({ message: 'RSVPs are now closed.' })
-    if (!store) return response.status(503).json({ message: 'Demo mode. Responses cannot be saved.' })
+    if (!mailer) {
+      return response.status(503).json({
+        message: store
+          ? 'RSVP email notifications are not configured.'
+          : 'Demo mode. Responses cannot be saved.',
+      })
+    }
+
     const { value, error } = validateRsvp(request.body)
     if (error) return response.status(400).json({ message: error })
-    const result = await store.save(value, new Date(now))
-    if (result === 'conflict') return response.status(409).json({ message: 'The earlier RSVP was already saved. Reload to send a new response.' })
-    return response.status(result === 'created' ? 201 : 200).json({ saved: true })
+
+    const { requestId } = value
+    const signature = payloadSignature(value)
+
+    // Coalesce concurrent requests with the same requestId so duplicate emails are never sent
+    const existingFlight = inFlightRequests.get(requestId)
+    if (existingFlight) {
+      if (existingFlight.signature !== signature) {
+        return response.status(409).json({
+          message: 'The earlier RSVP was already submitted. Reload to send a new response.',
+        })
+      }
+      const outcome = await existingFlight.promise
+      return response.status(outcome.status).json(outcome.body)
+    }
+
+    const processSubmission = async () => {
+      const submittedAt = new Date(now)
+      let created = true
+
+      if (store) {
+        const result = await store.save(value, submittedAt)
+        if (result === 'conflict') {
+          return {
+            status: 409,
+            body: { message: 'The earlier RSVP was already saved. Reload to send a new response.' },
+          }
+        }
+        created = result === 'created'
+      } else {
+        const tracked = sentRecords.get(requestId)
+        if (tracked) {
+          if (tracked.signature !== signature) {
+            return {
+              status: 409,
+              body: { message: 'The earlier RSVP was already submitted. Reload to send a new response.' },
+            }
+          }
+          created = false
+        }
+      }
+
+      const alreadyNotified =
+        Boolean(sentRecords.get(requestId)?.notified) ||
+        Boolean(await store?.isEmailSent?.(requestId))
+
+      if (alreadyNotified) {
+        rememberNotification(requestId, signature, true)
+        return { status: 200, body: { saved: true, notified: true } }
+      }
+
+      try {
+        await mailer.sendRsvpNotification(value, submittedAt)
+      } catch (mailError) {
+        const detail = mailError?.message || mailError?.name || ''
+        console.error('RSVP email notification failed:', detail)
+        rememberNotification(requestId, signature, false)
+        const needsActivation = /activat/i.test(detail)
+        return {
+          status: 502,
+          body: {
+            saved: Boolean(store),
+            notified: false,
+            message: needsActivation
+              ? `Please open ${mailer.recipient || 'your email'} and click the one-time "Activate Form" link sent to activate notifications, then click Submit RSVP again.`
+              : store
+                ? 'Your RSVP was saved, but the email notification could not be delivered. Please click Submit RSVP again to retry.'
+                : 'We could not send your RSVP email notification right now. Please try again.',
+          },
+        }
+      }
+
+      try {
+        await store?.markEmailSent?.(requestId, new Date(clock()))
+      } catch (markError) {
+        console.error('Could not record emailSentAt timestamp:', markError?.name)
+      }
+
+      rememberNotification(requestId, signature, true)
+      return { status: created ? 201 : 200, body: { saved: true, notified: true } }
+    }
+
+    const promise = processSubmission()
+    inFlightRequests.set(requestId, { signature, promise })
+    try {
+      const outcome = await promise
+      return response.status(outcome.status).json(outcome.body)
+    } finally {
+      inFlightRequests.delete(requestId)
+    }
   })
 
   const adminLimiter = limiter(20)
@@ -98,4 +225,3 @@ export function createApp({ store, origins = [], adminToken, trustProxy = 0, clo
   })
   return app
 }
-

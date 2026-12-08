@@ -7,9 +7,14 @@ const time = new Intl.DateTimeFormat('en-GB', {
 })
 
 export function adminPage({ accepted, declined, guests, replies }, page) {
-  const rows = replies.map((reply) => '<tr><td>' + escape(reply.fullName) + '</td><td>' + escape(reply.status) +
-    '</td><td>' + escape(reply.guests) + '</td><td>' + escape(reply.message) +
-    '</td><td>' + escape(time.format(reply.createdAt)) + '</td></tr>').join('')
+  const rows = replies.map((reply) => {
+    const names = Array.isArray(reply.guestNames) && reply.guestNames.length
+      ? reply.guestNames.join(', ')
+      : reply.fullName
+    return '<tr><td>' + escape(names) + '</td><td>' + escape(reply.status) +
+      '</td><td>' + escape(reply.guests) + '</td><td>' + escape(reply.message) +
+      '</td><td>' + escape(time.format(reply.createdAt)) + '</td></tr>'
+  }).join('')
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>Wedding RSVP dashboard</title>

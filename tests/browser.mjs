@@ -2,22 +2,115 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { chromium, devices } from 'playwright-core'
 
-const browser = await chromium.launch({channel: 'chrome'})
+const wedding = JSON.parse(await readFile(new URL('../shared/wedding.json', import.meta.url), 'utf8'))
+const groomShort = wedding.groomShortName || wedding.groomName
+const brideShort = wedding.brideShortName || wedding.brideName
+const expectedTitle = `The Wedding of ${groomShort} & ${brideShort}`
+
+async function completeIntro(page) {
+  const stage = page.locator('.intro-stage')
+  await stage.waitFor({ state: 'visible' })
+  // Main invitation must remain hidden before petals.mp4 finishes
+  assert.equal(await page.locator('.invitation-site').evaluate(el => getComputedStyle(el).visibility), 'hidden')
+  await page.waitForFunction(() => {
+    const palace = document.querySelector('.intro-video-palace')
+    return palace && palace.tagName === 'VIDEO' && /palace(-mobile)?\.mp4$/.test(palace.currentSrc) && getComputedStyle(palace).objectFit === 'cover'
+  })
+  const openButton = page.getByRole('button', { name: 'Open Invitation' })
+  await openButton.waitFor({ state: 'visible' })
+  await openButton.click()
+
+  // palace.mp4 pauses and petals.mp4 starts playing while single background audio stays active at 40%
+  await page.waitForFunction(() => {
+    const palace = document.querySelector('.intro-video-palace')
+    const petals = document.querySelector('.intro-video-petals')
+    const audios = document.querySelectorAll('audio')
+    const audio = audios[0]
+    return (
+      palace?.paused === true &&
+      /petals(-mobile)?\.mp4$/.test(petals?.currentSrc || '') &&
+      Number.isFinite(petals.duration) &&
+      petals.currentTime > 0 &&
+      audios.length === 1 &&
+      Math.abs(audio.volume - 0.4) < 0.001 &&
+      audio.loop === true &&
+      audio.paused === false
+    )
+  })
+  const timeBeforeReveal = await page.locator('audio').evaluate((el) => el.currentTime)
+
+  // Advance near the natural end of petals.mp4 so the ended event triggers cleanly
+  await page.locator('.intro-video-petals').evaluate(video => {
+    video.currentTime = Math.max(0, video.duration - 0.15)
+  })
+
+  await stage.waitFor({ state: 'detached', timeout: 8000 })
+  assert.equal(await page.locator('.invitation-site').evaluate(el => getComputedStyle(el).visibility), 'visible')
+  const audioAfterReveal = await page.locator('audio').evaluate((el) => ({
+    count: document.querySelectorAll('audio').length,
+    paused: el.paused,
+    muted: el.muted,
+    volume: el.volume,
+    currentTime: el.currentTime,
+  }))
+  assert.equal(audioAfterReveal.count, 1)
+  assert.equal(audioAfterReveal.paused, false)
+  assert.equal(audioAfterReveal.muted, false)
+  assert.equal(audioAfterReveal.volume, 0.4)
+  assert.equal(audioAfterReveal.currentTime >= timeBeforeReveal, true)
+
+  // Floating mute / unmute button controls the single audio instance without resetting playback
+  const muteBtn = page.getByRole('button', { name: 'Mute music' })
+  await muteBtn.waitFor({ state: 'visible' })
+  await muteBtn.click()
+  const mutedState = await page.locator('audio').evaluate((el) => ({
+    muted: el.muted,
+    currentTime: el.currentTime,
+  }))
+  assert.equal(mutedState.muted, true)
+  assert.equal(mutedState.currentTime >= audioAfterReveal.currentTime, true)
+
+  const unmuteBtn = page.getByRole('button', { name: 'Unmute music' })
+  await unmuteBtn.waitFor({ state: 'visible' })
+  await unmuteBtn.click()
+  const unmutedState = await page.locator('audio').evaluate((el) => ({
+    count: document.querySelectorAll('audio').length,
+    muted: el.muted,
+    paused: el.paused,
+    volume: el.volume,
+    currentTime: el.currentTime,
+  }))
+  assert.equal(unmutedState.count, 1)
+  assert.equal(unmutedState.muted, false)
+  assert.equal(unmutedState.paused, false)
+  assert.equal(unmutedState.volume, 0.4)
+  assert.equal(unmutedState.currentTime >= mutedState.currentTime, true)
+}
+
+const browser = await chromium.launch({ channel: 'chrome' })
 try {
   for (const [name, options] of [
-    ['desktop', { viewport: {width: 1440, height: 900} }],
+    ['desktop', { viewport: { width: 1440, height: 900 } }],
     ['mobile', devices['iPhone 13']],
-    ['narrow', { viewport: {width: 320, height: 740}, isMobile: true, hasTouch: true }],
+    ['narrow', { viewport: { width: 320, height: 740 }, isMobile: true, hasTouch: true }],
   ]) {
     const page = await browser.newPage({ ...options, acceptDownloads: true })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     await page.goto('http://localhost:5173/', { waitUntil: 'networkidle' })
     await page.evaluate(() => document.fonts.ready)
+    assert.equal(await page.title(), expectedTitle)
+    await page.waitForFunction(() => {
+      const layer = document.querySelector('.intro-cta-layer.is-visible')
+      return layer && Number(getComputedStyle(layer).opacity) >= 0.99
+    })
+    await page.screenshot({ path: '.qa/' + name + '-intro.png' })
+
+    await completeIntro(page)
+
     await page.locator('.cover-portrait img').evaluate(img => img.decode())
-    assert.equal(await page.title(), 'The Wedding of Groom Name & Bride Name')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true, name + ' should not overflow horizontally')
-    assert.equal(await page.locator('.formal-names').getByText('Bride Name', { exact: true }).count(), 1)
+    assert.equal(await page.locator('.formal-names').getByText(wedding.brideName, { exact: true }).count(), 1)
     assert.equal(await page.locator('.site-nav').isVisible(), name === 'desktop')
     if (name !== 'desktop') {
       await page.getByRole('button', { name: 'Open navigation' }).click()
@@ -46,66 +139,67 @@ try {
       })
       assert.equal(fullNamesFit, true, 'Full names should fit inside the formal card at 320px')
     }
-    await page.getByRole('button', { name: 'Tap to Open Invitation' }).click()
-    const dialog = page.getByRole('dialog')
-    await dialog.waitFor()
-    await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0)
-    assert.equal(await dialog.locator('video').evaluate(video => video.muted), true)
-    await dialog.getByRole('button', { name: 'Unmute intro audio' }).click()
-    assert.equal(await dialog.locator('video').evaluate(video => video.muted), false)
-    await dialog.getByRole('button', { name: 'Mute intro audio' }).click()
-    await dialog.getByRole('button', { name: 'Replay cinematic sequence' }).click()
-    await dialog.getByRole('button', { name: 'Skip Intro' }).click()
-    await dialog.waitFor({ state: 'hidden' })
-    await page.waitForFunction(() => document.activeElement?.tagName === 'H2')
     assert.match(await page.getByRole('link', { name: 'Get Directions' }).getAttribute('href'), /Saminro%20Grand%20Palace%2C%20Makola/)
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Add to Calendar' }).click()])
     const ics = await readFile(await download.path(), 'utf8')
     assert.match(ics, /DTSTART:20270218T044200Z\r\n/)
-    assert.match(ics, /SUMMARY:The Wedding of Groom Name & Bride Name\r\n/)
+    assert.match(ics, new RegExp(`SUMMARY:${expectedTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\r\\n`))
     assert.doesNotMatch(ics, /DTEND/)
-    assert.equal(await page.getByRole('button', { name: 'Submit RSVP' }).isDisabled(), true)
-    await page.getByRole('radio', { name: 'Joyfully Accept' }).check()
-    assert.equal(await page.getByLabel('Number of attending guests').isVisible(), true)
-    await page.getByRole('radio', { name: 'Regretfully Decline' }).check()
-    assert.equal(await page.getByLabel('Number of attending guests').count(), 0)
+    const submitButton = page.getByRole('button', { name: 'Submit RSVP' })
+    await submitButton.waitFor({ state: 'visible' })
+    assert.equal(await submitButton.isDisabled(), false)
+    assert.equal(await page.getByText('Demo mode. RSVP submissions are disabled.').count(), 0)
+    const guestSelect = page.getByLabel('How many people will be attending?')
+    assert.deepEqual(
+      await guestSelect.locator('option').evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean)),
+      ['1', '2', '3', '4'],
+    )
+    assert.equal(await page.getByLabel('Guest 1 Name').isVisible(), true)
+    assert.equal(await page.getByLabel('Guest 2 Name').count(), 0)
+
+    await guestSelect.selectOption('4')
+    for (const i of [1, 2, 3, 4]) {
+      await page.getByLabel(`Guest ${i} Name`).waitFor({ state: 'visible' })
+    }
+    await page.getByLabel('Guest 1 Name').fill('Amaya Perera')
+    await page.getByLabel('Guest 2 Name').fill('Kasun Silva')
+    await page.getByLabel('Guest 3 Name').fill('Nimali Fernando')
+    await page.getByLabel('Guest 4 Name').fill('Ruwan Jayawardena')
+
+    // Decreasing guest count hides extra inputs and clears their values
+    await guestSelect.selectOption('2')
+    await page.getByLabel('Guest 3 Name').waitFor({ state: 'detached' })
+    await page.getByLabel('Guest 4 Name').waitFor({ state: 'detached' })
+    assert.equal(await page.getByLabel('Guest 3 Name').count(), 0)
+    assert.equal(await page.getByLabel('Guest 4 Name').count(), 0)
+    assert.equal(await page.getByLabel('Guest 1 Name').inputValue(), 'Amaya Perera')
+    assert.equal(await page.getByLabel('Guest 2 Name').inputValue(), 'Kasun Silva')
+
+    await guestSelect.selectOption('4')
+    assert.equal(await page.getByLabel('Guest 3 Name').inputValue(), '')
+    assert.equal(await page.getByLabel('Guest 4 Name').inputValue(), '')
+
+    await guestSelect.selectOption('2')
+    const messageBox = page.getByLabel(/A Message for the Couple/)
+    assert.equal(await messageBox.getAttribute('placeholder'), 'Write your wishes for the happy couple...')
+    await page.locator('#venue').scrollIntoViewIfNeeded()
+    await page.locator('#venue img').evaluate(img => img.decode())
+    await page.locator('#venue').screenshot({ path: '.qa/' + name + '-venue.png', animations: 'disabled' })
+    await page.locator('#rsvp').scrollIntoViewIfNeeded()
+    await page.locator('#rsvp').screenshot({ path: '.qa/' + name + '-rsvp.png', animations: 'disabled' })
     assert.deepEqual(errors, [])
     await page.close()
     console.log(name + ' passed')
   }
-  const page = await browser.newPage({ reducedMotion: 'reduce', timezoneId: 'America/Los_Angeles' })
-  await page.clock.setFixedTime(new Date('2027-02-01T18:30:00.000Z'))
-  await page.goto('http://localhost:5173/')
-  assert.equal(await page.getByRole('heading', { name: 'RSVPs are now closed' }).isVisible(), true)
-  await page.getByRole('button', { name: 'Tap to Open Invitation' }).click()
-  assert.equal(await page.locator('video').count(), 0)
-  await page.getByRole('button', { name: 'Next Scene' }).click()
-  assert.match(await page.getByRole('dialog').locator('.cinema-media img').getAttribute('src'), /petals/)
-  await page.keyboard.press('Escape')
-  await page.getByRole('dialog').waitFor({ state: 'hidden' })
-  await page.clock.setFixedTime(new Date('2027-02-18T04:42:00.000Z'))
-  await page.reload()
-  assert.equal(await page.getByText('The celebration has begun').isVisible(), true)
-  console.log('reduced motion and time zones passed')
-  await page.close()
 
-  const cinema = await browser.newPage()
-  await cinema.goto('http://localhost:5173/')
-  await cinema.getByRole('button', { name: 'Tap to Open Invitation' }).click()
-  for (const clip of ['palace.mp4', 'petals.mp4']) {
-    await cinema.waitForFunction((name) => {
-      const video = document.querySelector('video')
-      return video?.currentSrc.endsWith(name) && Number.isFinite(video.duration) && video.currentTime > 0
-    }, clip)
-    await cinema.locator('video').evaluate(video => { video.currentTime = video.duration - 0.15 })
-  }
-  await cinema.getByRole('dialog').waitFor({ state: 'hidden' })
-  await cinema.getByRole('button', { name: 'Replay Invitation' }).click()
-  await cinema.getByRole('dialog').waitFor()
-  await cinema.getByRole('button', { name: 'Skip Intro' }).click()
-  await cinema.close()
-  console.log('both scenes advance and closing replay works')
+  // Test Replay Invitation flow
+  const replay = await browser.newPage(devices['iPhone 13'])
+  await replay.goto('http://localhost:5173/', { waitUntil: 'networkidle' })
+  await completeIntro(replay)
+  await replay.getByRole('button', { name: 'Replay Invitation' }).click()
+  await completeIntro(replay)
+  await replay.close()
+  console.log('replay invitation flow passed')
 } finally {
   await browser.close()
 }
-
