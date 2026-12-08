@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: wedding-rsvp-api
+    runtime: node
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: MONGODB_URI
+        sync: false
+      - key: FRONTEND_ORIGINS
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+
