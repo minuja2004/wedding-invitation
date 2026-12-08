@@ -1,14 +1,26 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Send } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { closesAt, couple, replyDate, weddingConfig } from '../wedding'
 import { Ornament, Petals } from './Artwork'
 
 const endpoint = import.meta.env.VITE_RSVP_API_URL?.replace(/\/+$/, '')
+const MAX_GUESTS = Math.min(4, Number(weddingConfig.maxGuests) || 4)
+const GUEST_OPTIONS = Array.from({ length: MAX_GUESTS }, (_, index) => index + 1)
+
 type Availability = 'loading' | 'ready' | 'demo' | 'unavailable'
 
+type FieldErrors = {
+  guests?: string
+  guestNames: Record<number, string>
+}
+
 export default function Rsvp() {
-  const [attendance, setAttendance] = useState('')
+  const [guestCount, setGuestCount] = useState('1')
+  const [guestNames, setGuestNames] = useState<string[]>([''])
+  const [message, setMessage] = useState('')
+  const [website, setWebsite] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({ guestNames: {} })
   const [availability, setAvailability] = useState<Availability>(endpoint ? 'loading' : 'demo')
   const [attempt, setAttempt] = useState(0)
   const [closed, setClosed] = useState(Date.now() >= closesAt)
@@ -55,25 +67,96 @@ export default function Rsvp() {
 
   useEffect(() => { if (saved) result.current?.focus() }, [saved])
 
+  function handleGuestCountChange(rawValue: string) {
+    setGuestCount(rawValue)
+    setError('')
+    const parsed = Number(rawValue)
+    const nextCount = Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_GUESTS ? parsed : 0
+
+    // Dynamically resize guest name inputs; decreasing count removes and clears hidden values
+    setGuestNames((previous) =>
+      Array.from({ length: nextCount }, (_, index) => previous[index] ?? ''),
+    )
+    setFieldErrors((previous) => {
+      const nextNames: Record<number, string> = {}
+      for (let index = 0; index < nextCount; index += 1) {
+        if (previous.guestNames[index]) nextNames[index] = previous.guestNames[index]
+      }
+      return { guests: undefined, guestNames: nextNames }
+    })
+  }
+
+  function handleGuestNameChange(index: number, value: string) {
+    setGuestNames((previous) => previous.map((item, i) => (i === index ? value : item)))
+    setError('')
+    setFieldErrors((previous) => {
+      if (!previous.guestNames[index]) return previous
+      const nextNames = { ...previous.guestNames }
+      delete nextNames[index]
+      return { ...previous, guestNames: nextNames }
+    })
+  }
+
+  function validateForm(): { guests: number; guestNames: string[] } | null {
+    const parsed = Number(guestCount)
+    const nextErrors: FieldErrors = { guestNames: {} }
+
+    if (!guestCount || !Number.isInteger(parsed) || parsed < 1 || parsed > MAX_GUESTS) {
+      nextErrors.guests = 'Please select how many people will be attending (1 to 4).'
+      setFieldErrors(nextErrors)
+      return null
+    }
+
+    const cleanedNames: string[] = []
+    for (let index = 0; index < parsed; index += 1) {
+      const trimmed = (guestNames[index] ?? '').trim()
+      if (!trimmed) {
+        nextErrors.guestNames[index] = `Please enter Guest ${index + 1} Name.`
+      } else if (!/\p{L}/u.test(trimmed)) {
+        nextErrors.guestNames[index] = `Please enter a valid name for Guest ${index + 1}.`
+      } else if (trimmed.length > 120) {
+        nextErrors.guestNames[index] = `Keep Guest ${index + 1} Name within 120 characters.`
+      } else {
+        cleanedNames.push(trimmed)
+      }
+    }
+
+    if (Object.keys(nextErrors.guestNames).length > 0 || cleanedNames.length !== parsed) {
+      setFieldErrors(nextErrors)
+      return null
+    }
+
+    setFieldErrors({ guestNames: {} })
+    return { guests: parsed, guestNames: cleanedNames }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (inFlight.current || closed || availability !== 'ready') return
-    const form = new FormData(event.currentTarget)
-    const values = {
-      fullName: String(form.get('fullName') || ''),
-      attendance,
-      guests: attendance === 'accepted' ? Number(form.get('guests')) : 0,
-      message: String(form.get('message') || ''),
-      website: String(form.get('website') || ''),
+
+    const validated = validateForm()
+    if (!validated) {
+      setError('Please complete all required guest details before submitting.')
+      return
     }
+
+    const values = {
+      guests: validated.guests,
+      guestNames: validated.guestNames,
+      message: message.trim(),
+      website,
+    }
+
     const data = JSON.stringify(values)
     if (request.current?.data !== data) request.current = { id: crypto.randomUUID(), data }
+
     inFlight.current = true
     setSaving(true)
     setError('')
     try {
       const response = await fetch(endpoint + '/api/rsvp', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...values, requestId: request.current.id }),
         signal: AbortSignal.timeout(15_000),
       })
@@ -82,8 +165,8 @@ export default function Rsvp() {
         return
       }
       const body = await response.json()
-      if (!response.ok || body.saved !== true) {
-        setError(body.message || 'The RSVP could not be saved. Please try again.')
+      if (!response.ok || body.saved !== true || body.notified !== true) {
+        setError(body.message || 'Your RSVP could not be confirmed because the email notification failed. Please try again.')
         return
       }
       setSaved(true)
@@ -95,41 +178,171 @@ export default function Rsvp() {
     }
   }
 
-  return <section id="rsvp" className="rsvp-section section-space">
-    <div className="section-heading">
-      <span className="eyebrow">Kindly respond</span>
-      <h2>Will You Join Us?</h2>
-      <Ornament />
-      <p>Kindly reply by <strong>{replyDate}.</strong></p>
-    </div>
-    <div className="rsvp-card">
-      {saved ? <motion.div className="rsvp-result" ref={result} tabIndex={-1} initial={{ opacity: 0, y: reduceMotion ? 0 : 12 }} animate={{ opacity: 1, y: 0 }}>
-        <Petals /><Check size={36} /><h3>Thank you for your reply</h3><p>Your RSVP has been saved.</p><p className="script">{couple}</p>
-      </motion.div> : closed ? <div className="rsvp-result"><h3>RSVPs are now closed</h3><p>Thank you for thinking of us.</p></div> : <>
-        {availability === 'demo' && <p role="status" className="form-notice">Demo mode. RSVP submissions are disabled.</p>}
-        {availability === 'loading' && <p role="status" className="form-notice skeleton">Checking RSVP availability…</p>}
-        {availability === 'unavailable' && <div className="form-notice" role="status">The RSVP service is temporarily unavailable. <button className="text-button" onClick={() => { setAvailability('loading'); setAttempt(attempt + 1) }}>Retry connection</button></div>}
-        <form onSubmit={submit}>
-          <fieldset className="form-fields" disabled={saving}>
-            <label className="field">Guest full name<input name="fullName" autoComplete="name" maxLength={120} required placeholder="Your full name" /></label>
-            <fieldset className="attendance">
-              <legend>Will you be attending?</legend>
-              <div className="attendance-options">
-                <label><input type="radio" name="attendance" value="accepted" checked={attendance === 'accepted'} onChange={(event) => setAttendance(event.target.value)} required />Joyfully Accept</label>
-                <label><input type="radio" name="attendance" value="declined" checked={attendance === 'declined'} onChange={(event) => setAttendance(event.target.value)} required />Regretfully Decline</label>
+  return (
+    <section id="rsvp" className="rsvp-section section-space">
+      <div className="section-heading">
+        <span className="eyebrow">Kindly respond</span>
+        <h2>Will You Join Us?</h2>
+        <Ornament />
+        <p>Kindly reply by <strong>{replyDate}.</strong></p>
+      </div>
+      <div className="rsvp-card">
+        {saved ? (
+          <motion.div
+            className="rsvp-result"
+            ref={result}
+            tabIndex={-1}
+            initial={{ opacity: 0, y: reduceMotion ? 0 : 12 }}
+            animate={{ opacity: 1, y: 0 }}
+          >
+            <Petals />
+            <Check size={36} />
+            <h3>Thank You</h3>
+            <p className="rsvp-success-message">
+              Thank you for your response! Your RSVP has been successfully submitted.
+            </p>
+            <p className="script">{couple}</p>
+          </motion.div>
+        ) : closed ? (
+          <div className="rsvp-result">
+            <h3>RSVPs are now closed</h3>
+            <p>Thank you for thinking of us.</p>
+          </div>
+        ) : (
+          <>
+            {availability === 'demo' && (
+              <p role="status" className="form-notice">Demo mode. RSVP submissions are disabled.</p>
+            )}
+            {availability === 'loading' && (
+              <p role="status" className="form-notice skeleton">Checking RSVP availability…</p>
+            )}
+            {availability === 'unavailable' && (
+              <div className="form-notice" role="status">
+                The RSVP service is temporarily unavailable.{' '}
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => { setAvailability('loading'); setAttempt(attempt + 1) }}
+                >
+                  Retry connection
+                </button>
               </div>
-            </fieldset>
-            {attendance === 'accepted' && <label className="field">Number of attending guests<select name="guests" defaultValue="1">
-              {Array.from({ length: weddingConfig.maxGuests }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
-            </select></label>}
-            <label className="field">A message for the couple <span className="optional">(optional)</span><textarea name="message" maxLength={1000} rows={3} placeholder="Leave a wish…" /></label>
-            <div className="honeypot" aria-hidden="true"><label>Website<input name="website" tabIndex={-1} autoComplete="off" /></label></div>
-          </fieldset>
-          {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="button button-dark w-full" type="submit" disabled={saving || availability !== 'ready'}>{saving ? 'Saving your RSVP…' : 'Submit RSVP'} <Send size={15} /></button>
-        </form>
-      </>}
-    </div>
-  </section>
-}
+            )}
 
+            <form onSubmit={submit} noValidate>
+              <fieldset className="form-fields" disabled={saving}>
+                {/* 1. Number of Guests Attending */}
+                <label className="field" htmlFor="rsvp-guest-count">
+                  <span>How many people will be attending?</span>
+                  <select
+                    id="rsvp-guest-count"
+                    name="guests"
+                    value={guestCount}
+                    onChange={(event) => handleGuestCountChange(event.target.value)}
+                    required
+                    aria-invalid={Boolean(fieldErrors.guests)}
+                    aria-describedby={fieldErrors.guests ? 'rsvp-guest-count-error' : undefined}
+                  >
+                    <option value="">Select number of guests</option>
+                    {GUEST_OPTIONS.map((count) => (
+                      <option key={count} value={String(count)}>
+                        {count}
+                      </option>
+                    ))}
+                  </select>
+                  {fieldErrors.guests && (
+                    <span id="rsvp-guest-count-error" className="field-error" role="alert">
+                      {fieldErrors.guests}
+                    </span>
+                  )}
+                </label>
+
+                {/* 2. Dynamic Guest Name Fields */}
+                <div className="guest-names-group" aria-live="polite">
+                  <AnimatePresence initial={false}>
+                    {guestNames.map((nameValue, index) => {
+                      const inputId = `rsvp-guest-name-${index + 1}`
+                      const errorId = `${inputId}-error`
+                      const fieldError = fieldErrors.guestNames[index]
+                      return (
+                        <motion.div
+                          key={inputId}
+                          className="guest-name-item"
+                          initial={reduceMotion ? false : { opacity: 0, y: -8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={reduceMotion ? undefined : { opacity: 0, y: -6 }}
+                          transition={{ duration: reduceMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
+                        >
+                          <label className="field" htmlFor={inputId}>
+                            <span>{`Guest ${index + 1} Name`}</span>
+                            <input
+                              id={inputId}
+                              name={`guestName${index + 1}`}
+                              type="text"
+                              autoComplete={index === 0 ? 'name' : 'off'}
+                              maxLength={120}
+                              required
+                              value={nameValue}
+                              onChange={(event) => handleGuestNameChange(index, event.target.value)}
+                              placeholder={`Enter Guest ${index + 1} full name`}
+                              aria-invalid={Boolean(fieldError)}
+                              aria-describedby={fieldError ? errorId : undefined}
+                            />
+                            {fieldError && (
+                              <span id={errorId} className="field-error" role="alert">
+                                {fieldError}
+                              </span>
+                            )}
+                          </label>
+                        </motion.div>
+                      )
+                    })}
+                  </AnimatePresence>
+                </div>
+
+                {/* 3. A Message for the Couple (Optional) */}
+                <label className="field" htmlFor="rsvp-message">
+                  <span>
+                    A Message for the Couple <span className="optional">(optional)</span>
+                  </span>
+                  <textarea
+                    id="rsvp-message"
+                    name="message"
+                    maxLength={1000}
+                    rows={4}
+                    value={message}
+                    onChange={(event) => setMessage(event.target.value)}
+                    placeholder="Write your wishes for the happy couple..."
+                  />
+                </label>
+
+                <div className="honeypot" aria-hidden="true">
+                  <label>
+                    Website
+                    <input
+                      name="website"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={website}
+                      onChange={(event) => setWebsite(event.target.value)}
+                    />
+                  </label>
+                </div>
+              </fieldset>
+
+              {error && <p className="form-error" role="alert">{error}</p>}
+
+              <button
+                className="button button-dark rsvp-submit w-full"
+                type="submit"
+                disabled={saving || availability !== 'ready'}
+              >
+                {saving ? 'Saving your RSVP…' : 'Submit RSVP'} <Send size={15} />
+              </button>
+            </form>
+          </>
+        )}
+      </div>
+    </section>
+  )
+}

@@ -17,7 +17,7 @@ export async function connectStore(uri, database) {
         try {
           const result = await collection.updateOne(
             { requestId },
-            { $setOnInsert: { ...response, createdAt: now, updatedAt: now } },
+            { $setOnInsert: { ...response, createdAt: now, updatedAt: now, emailSentAt: null } },
             { upsert: true },
           )
           if (result.upsertedCount) return 'created'
@@ -26,8 +26,22 @@ export async function connectStore(uri, database) {
         }
 
         const previous = await collection.findOne({ requestId })
-        const matches = previous && Object.keys(response).every((key) => previous[key] === response[key])
+        const matches = previous && Object.keys(response).every((key) => {
+          const prevVal = previous[key]
+          const nextVal = response[key]
+          if (Array.isArray(nextVal)) {
+            return Array.isArray(prevVal) && prevVal.length === nextVal.length && nextVal.every((item, index) => prevVal[index] === item)
+          }
+          return prevVal === nextVal
+        })
         return matches ? 'duplicate' : 'conflict'
+      },
+      async isEmailSent(requestId) {
+        const record = await collection.findOne({ requestId }, { projection: { emailSentAt: 1 } })
+        return Boolean(record?.emailSentAt)
+      },
+      async markEmailSent(requestId, sentAt) {
+        await collection.updateOne({ requestId }, { $set: { emailSentAt: sentAt, updatedAt: sentAt } })
       },
       async overview(page) {
         const [counts, replies] = await Promise.all([

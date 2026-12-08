@@ -16,4 +16,9 @@ services:
         sync: false
       - key: ADMIN_TOKEN
         sync: false
-
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        value: Wedding Invitation <onboarding@resend.dev>
+      - key: RSVP_NOTIFICATION_TO
+        value: chanithalakwan@gmail.com
