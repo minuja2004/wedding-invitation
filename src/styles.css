@@ -1086,6 +1086,32 @@ section { position: relative; }
   font-size: .875rem;
   border-radius: 8px;
 }
+.form-notice-whatsapp {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(180, 124, 68, 0.42);
+  line-height: 1.45;
+  transition: background-color .2s ease, border-color .2s ease, transform .15s ease;
+}
+.form-notice-whatsapp svg {
+  flex: none;
+  color: #1f7a47;
+}
+.form-notice-whatsapp strong {
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.form-notice-whatsapp:hover {
+  background: #edd6bc;
+  border-color: #b47c44;
+}
+.form-notice-whatsapp:active {
+  transform: scale(0.99);
+}
 .form-error { margin: 0; color: #782f33; background: #f4e0dc; }
 .text-button {
   background: none;

@@ -1,11 +1,28 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, Send } from 'lucide-react'
-import { closesAt, couple, replyDate, weddingConfig } from '../wedding'
+import { Check, MessageCircle, Send } from 'lucide-react'
+import { closesAt, couple, date as weddingDate, replyDate, weddingConfig } from '../wedding'
 import { Ornament, Petals } from './Artwork'
 
 const endpoint = import.meta.env.VITE_RSVP_API_URL?.replace(/\/+$/, '')
 const MAX_GUESTS = Math.min(4, Number(weddingConfig.maxGuests) || 4)
 const GUEST_OPTIONS = Array.from({ length: MAX_GUESTS }, (_, index) => index + 1)
+const WHATSAPP_DISPLAY = weddingConfig.whatsappPhone || '+94 77 377 5701'
+const WHATSAPP_DIGITS = WHATSAPP_DISPLAY.replace(/\D/g, '')
+
+function buildWhatsAppUrl(guests: number, guestNames: string[], note: string) {
+  const lines = [
+    `*Wedding RSVP — ${couple}*`,
+    `Date: ${weddingDate} at ${weddingConfig.venue}`,
+    `Guests Attending: ${guests}`,
+    '',
+    '*Guest Names:*',
+    ...guestNames.map((name, index) => `${index + 1}. ${name}`),
+  ]
+  if (note) {
+    lines.push('', '*Message for the Couple:*', note)
+  }
+  return `https://wa.me/${WHATSAPP_DIGITS}?text=${encodeURIComponent(lines.join('\n'))}`
+}
 
 type Availability = 'loading' | 'ready' | 'demo' | 'unavailable'
 
@@ -128,9 +145,26 @@ export default function Rsvp() {
     return { guests: parsed, guestNames: cleanedNames }
   }
 
+  function sendViaWhatsApp() {
+    if (closed) return
+    const validated = validateForm()
+    if (!validated) {
+      setError('Please complete all required guest details before sending via WhatsApp.')
+      return
+    }
+    setError('')
+    const url = buildWhatsAppUrl(validated.guests, validated.guestNames, message.trim())
+    window.location.href = url
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (inFlight.current || closed || availability !== 'ready') return
+    if (inFlight.current || closed) return
+
+    if (availability !== 'ready') {
+      sendViaWhatsApp()
+      return
+    }
 
     const validated = validateForm()
     if (!validated) {
@@ -203,21 +237,40 @@ export default function Rsvp() {
         ) : (
           <>
             {availability === 'demo' && (
-              <p role="status" className="form-notice">Demo mode. RSVP submissions are disabled.</p>
+              <button
+                type="button"
+                className="form-notice form-notice-whatsapp"
+                onClick={sendViaWhatsApp}
+              >
+                <MessageCircle size={18} aria-hidden="true" />
+                <span>
+                  Fill in the details below and click here to send your RSVP via WhatsApp to{' '}
+                  <strong>{WHATSAPP_DISPLAY}</strong>
+                </span>
+              </button>
             )}
             {availability === 'loading' && (
               <p role="status" className="form-notice skeleton">Checking RSVP availability…</p>
             )}
             {availability === 'unavailable' && (
               <div className="form-notice" role="status">
-                The RSVP service is temporarily unavailable.{' '}
+                The online RSVP service is temporarily unavailable.{' '}
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={sendViaWhatsApp}
+                >
+                  Send RSVP via WhatsApp ({WHATSAPP_DISPLAY})
+                </button>{' '}
+                or{' '}
                 <button
                   type="button"
                   className="text-button"
                   onClick={() => { setAvailability('loading'); setAttempt(attempt + 1) }}
                 >
-                  Retry connection
+                  retry connection
                 </button>
+                .
               </div>
             )}
 
@@ -318,7 +371,7 @@ export default function Rsvp() {
               <button
                 className="button button-dark rsvp-submit"
                 type="submit"
-                disabled={saving || availability !== 'ready'}
+                disabled={saving || availability === 'loading'}
               >
                 {saving ? 'Saving your RSVP…' : 'Submit RSVP'} <Send size={15} />
               </button>
