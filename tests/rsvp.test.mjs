@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createApp } from '../server/app.mjs'
-import { buildRsvpEmail, createFormSubmitMailer, createResendMailer, DEFAULT_RECIPIENT } from '../server/mailer.mjs'
+import { buildRsvpEmail, createFormSubmitMailer, createResendMailer, createSmtpMailer, DEFAULT_RECIPIENT } from '../server/mailer.mjs'
 import { closesAt, isClosed, MAX_GUESTS, validateRsvp, wedding } from '../server/validation.mjs'
 
 const valid = {
@@ -133,6 +133,34 @@ test('email builder formats subject, completed guest rows only, and escapes HTML
   assert.equal(formSubmitCalls[0].body['Guest 1 Name'], 'Amaya Perera')
   assert.equal(formSubmitCalls[0].body['Guest 2 Name'], 'Kasun Silva')
   assert.equal(formSubmitCalls[0].body['Guest 3 Name'], undefined)
+
+  const smtpSent = []
+  const smtp = createSmtpMailer({
+    user: DEFAULT_RECIPIENT,
+    to: DEFAULT_RECIPIENT,
+    transport: {
+      async sendMail(mail) {
+        smtpSent.push(mail)
+        return { messageId: '<smtp-1@gmail.com>' }
+      },
+    },
+  })
+  const smtpResult = await smtp.sendRsvpNotification(
+    {
+      requestId: '33333333-3333-4333-8333-333333333333',
+      fullName: 'Amaya Perera',
+      guestNames: ['Amaya Perera'],
+      guests: 1,
+      message: 'Warmest wishes!',
+    },
+    submittedAt,
+  )
+  assert.equal(smtpResult.id, '<smtp-1@gmail.com>')
+  assert.equal(smtpSent.length, 1)
+  assert.equal(smtpSent[0].to, 'chanithalakwan@gmail.com')
+  assert.equal(smtpSent[0].subject, 'New Wedding RSVP Confirmation – Amaya Perera')
+  assert.match(smtpSent[0].text, /Guest 1 Name: Amaya Perera/)
+  assert.doesNotMatch(smtpSent[0].text, /Guest 2 Name/)
 })
 
 test('RSVP HTTP flow saves to database, sends one email notification, and deduplicates retries', async (context) => {

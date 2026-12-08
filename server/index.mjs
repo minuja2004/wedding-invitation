@@ -1,5 +1,5 @@
 import { createApp } from './app.mjs'
-import { createFormSubmitMailer, createResendMailer, DEFAULT_FROM, DEFAULT_RECIPIENT } from './mailer.mjs'
+import { createFormSubmitMailer, createResendMailer, createSmtpMailer, DEFAULT_FROM, DEFAULT_RECIPIENT } from './mailer.mjs'
 import { connectStore } from './store.mjs'
 
 const {
@@ -9,6 +9,12 @@ const {
   NODE_ENV,
   RESEND_API_KEY,
   RESEND_FROM = DEFAULT_FROM,
+  GMAIL_USER,
+  GMAIL_APP_PASSWORD,
+  SMTP_HOST = 'smtp.gmail.com',
+  SMTP_PORT = '465',
+  SMTP_USER,
+  SMTP_PASS,
   RSVP_NOTIFICATION_TO = DEFAULT_RECIPIENT,
 } = process.env
 
@@ -25,9 +31,20 @@ try {
   }
 
   const store = MONGODB_URI ? await connectStore(MONGODB_URI, MONGODB_DB) : undefined
+  const smtpPass = GMAIL_APP_PASSWORD || SMTP_PASS
+  const smtpUser = GMAIL_USER || SMTP_USER || RSVP_NOTIFICATION_TO
+
   const mailer = RESEND_API_KEY
     ? createResendMailer({ apiKey: RESEND_API_KEY, from: RESEND_FROM, to: RSVP_NOTIFICATION_TO })
-    : createFormSubmitMailer({ to: RSVP_NOTIFICATION_TO, referer: (origins[0] || 'http://localhost:5173') + '/' })
+    : smtpPass
+      ? createSmtpMailer({
+          user: smtpUser,
+          pass: smtpPass,
+          to: RSVP_NOTIFICATION_TO,
+          host: SMTP_HOST,
+          port: Number(SMTP_PORT) || 465,
+        })
+      : createFormSubmitMailer({ to: RSVP_NOTIFICATION_TO, referer: (origins[0] || 'http://localhost:5173') + '/' })
 
   const app = createApp({
     store,

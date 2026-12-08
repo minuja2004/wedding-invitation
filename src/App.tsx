@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, CalendarDays, ChevronDown, Clock3, Heart, MapPin, Menu, RotateCcw, Share2, Volume2, VolumeX, X } from 'lucide-react'
-import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react'
+import { ArrowDown, CalendarDays, ChevronDown, Clock3, Heart, MapPin, Menu, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { brideShort, couple, date, groomShort, mapsUrl, timeLabel, title, weddingConfig as wedding, weekday } from './wedding'
 import { downloadCalendar } from './calendar'
 import { FloralCorner, Ornament, Petals } from './components/Artwork'
@@ -8,8 +7,9 @@ import Cinema, { type IntroPhase } from './components/Cinema'
 import Countdown from './components/Countdown'
 import Rsvp from './components/Rsvp'
 
-const musicPath = import.meta.env.VITE_MUSIC_PATH
-const REVEAL_DURATION_MS = 1380
+const CUSTOM_MUSIC_SRC = import.meta.env.VITE_MUSIC_PATH
+const MUSIC_VOLUME = 0.4
+const REVEAL_DURATION_MS = 2050
 
 const navigation = [
   { id: 'invitation', label: 'Invitation' },
@@ -20,41 +20,62 @@ const navigation = [
 function Monogram() {
   return (
     <span className="monogram" aria-label={couple}>
-      <span aria-hidden="true">{[...groomShort][0]}<i>&</i>{[...brideShort][0]}</span>
+      <img src="/media/logo.webp" width={48} height={48} alt="" decoding="async" />
     </span>
   )
-}
-
-function getMuted() {
-  try { return sessionStorage.getItem('wedding-muted') !== 'false' } catch { return true }
 }
 
 export default function App() {
   const [introPhase, setIntroPhase] = useState<IntroPhase>('palace')
   const [replayKey, setReplayKey] = useState(0)
-  const [muted, setMuted] = useState(getMuted)
-  const [musicError, setMusicError] = useState(false)
   const [menu, setMenu] = useState(false)
-  const [shareStatus, setShareStatus] = useState('')
-  const [manualShare, setManualShare] = useState('')
-  const reduceMotion = useReducedMotion()
+  const [isMuted, setIsMuted] = useState(false)
+  const [cardVisible, setCardVisible] = useState(false)
   const audio = useRef<HTMLAudioElement>(null)
+  const mutedRef = useRef(false)
   const invite = useRef<HTMLHeadingElement>(null)
-  const cover = useRef<HTMLElement>(null)
+  const inviteCard = useRef<HTMLDivElement>(null)
+  const progressBar = useRef<HTMLDivElement>(null)
   const revealTimer = useRef<number | null>(null)
-  const { scrollYProgress } = useScroll()
-  const { scrollYProgress: coverProgress } = useScroll({ target: cover, offset: ['start start', 'end start'] })
-  const portraitOffset = useTransform(coverProgress, [0, 1], [0, -9])
 
   const isIntroVisible = introPhase !== 'revealed'
   const isSiteHidden = introPhase === 'palace' || introPhase === 'petals'
 
   const goToInvitation = useCallback(() => {
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     requestAnimationFrame(() => {
       invite.current?.focus({ preventScroll: true })
-      document.getElementById('invitation')?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth' })
+      document.getElementById('invitation')?.scrollIntoView({ behavior: reduce ? 'instant' : 'smooth' })
     })
-  }, [reduceMotion])
+  }, [])
+
+  const startMusic = useCallback(() => {
+    const element = audio.current
+    if (!element) return
+    element.volume = MUSIC_VOLUME
+    element.muted = mutedRef.current
+    if (!element.paused) return
+    void element.play().catch(() => {
+      // Browser autoplay restriction; will retry on earliest user interaction.
+    })
+  }, [])
+
+  const toggleMusicMute = useCallback(() => {
+    const nextMuted = !mutedRef.current
+    mutedRef.current = nextMuted
+    setIsMuted(nextMuted)
+    const element = audio.current
+    if (!element) return
+    element.muted = nextMuted
+    if (!nextMuted) {
+      element.volume = MUSIC_VOLUME
+      if (element.paused) {
+        void element.play().catch(() => {
+          // Ignore if browser still requires another gesture.
+        })
+      }
+    }
+  }, [])
 
   // Prevent accidental scrolling while the full-screen video intro or floral dissolve is active
   useEffect(() => {
@@ -70,23 +91,95 @@ export default function App() {
     }
   }, [introPhase])
 
+  // Lightweight zero-rerender scroll progress bar (active only after intro reveal)
+  useEffect(() => {
+    if (introPhase !== 'revealed') return
+    let rafId = 0
+    const updateProgress = () => {
+      rafId = 0
+      const bar = progressBar.current
+      if (!bar) return
+      const scrollable = document.documentElement.scrollHeight - window.innerHeight
+      const ratio = scrollable > 0 ? Math.min(1, Math.max(0, window.scrollY / scrollable)) : 0
+      bar.style.transform = `scaleX(${ratio})`
+    }
+    const onScroll = () => {
+      if (!rafId) rafId = requestAnimationFrame(updateProgress)
+    }
+    updateProgress()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (rafId) cancelAnimationFrame(rafId)
+    }
+  }, [introPhase])
+
+  // Native IntersectionObserver for gentle invitation card entrance (replaces framer-motion)
+  useEffect(() => {
+    const card = inviteCard.current
+    if (!card || typeof IntersectionObserver === 'undefined') {
+      setCardVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setCardVisible(true)
+          observer.disconnect()
+        }
+      },
+      { threshold: 0.18 },
+    )
+    observer.observe(card)
+    return () => observer.disconnect()
+  }, [])
+
+  // Single persistent background audio: preload="none" for fast LCP, starts immediately on enter or earliest gesture
   useEffect(() => {
     const element = audio.current
+    if (!element) return
+
+    element.volume = MUSIC_VOLUME
+
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'touchstart', 'click', 'keydown']
+    const removeGestureListeners = () => {
+      for (const name of events) {
+        window.removeEventListener(name, onFirstInteraction, true)
+      }
+    }
+
+    function onFirstInteraction() {
+      if (!element) return
+      element.volume = MUSIC_VOLUME
+      element.muted = mutedRef.current
+      if (!element.paused) {
+        removeGestureListeners()
+        return
+      }
+      void element.play().then(removeGestureListeners).catch(() => {
+        // Keep listeners active until a permitted interaction succeeds.
+      })
+    }
+
+    void element.play().catch(() => {
+      for (const name of events) {
+        window.addEventListener(name, onFirstInteraction, { capture: true, passive: true })
+      }
+    })
+
     return () => {
-      element?.pause()
+      removeGestureListeners()
+      element.pause()
       if (revealTimer.current !== null) window.clearTimeout(revealTimer.current)
     }
   }, [])
 
-  const playMusic = useCallback(() => {
-    if (audio.current) {
-      void audio.current.play().then(() => setMusicError(false)).catch(() => setMusicError(true))
-    }
-  }, [])
-
   const handleIntroOpen = useCallback(() => {
+    startMusic()
     setIntroPhase('petals')
-  }, [])
+  }, [startMusic])
 
   const handlePetalsEnded = useCallback(() => {
     window.scrollTo({ top: 0, behavior: 'instant' })
@@ -94,45 +187,15 @@ export default function App() {
     if (revealTimer.current !== null) window.clearTimeout(revealTimer.current)
     revealTimer.current = window.setTimeout(() => {
       setIntroPhase('revealed')
-      if (!muted) playMusic()
     }, REVEAL_DURATION_MS)
-  }, [muted, playMusic])
+  }, [])
 
   function replayCinema() {
     if (revealTimer.current !== null) window.clearTimeout(revealTimer.current)
     setMenu(false)
-    audio.current?.pause()
     window.scrollTo({ top: 0, behavior: 'instant' })
     setReplayKey((value) => value + 1)
     setIntroPhase('palace')
-  }
-
-  function toggleSound() {
-    const next = !muted
-    setMuted(next)
-    try { sessionStorage.setItem('wedding-muted', String(next)) } catch { /* Sound still works without storage. */ }
-    if (next) audio.current?.pause()
-    else if (!isIntroVisible) playMusic()
-  }
-
-  async function share() {
-    const url = import.meta.env.VITE_SITE_URL || location.origin + location.pathname
-    setManualShare('')
-    setShareStatus('')
-    if (navigator.share) {
-      try {
-        await navigator.share({ title, text: 'You’re invited to celebrate with ' + couple + '.', url })
-        return
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(url)
-      setShareStatus('Invitation link copied.')
-    } catch {
-      setManualShare(url)
-    }
   }
 
   return (
@@ -149,7 +212,7 @@ export default function App() {
       >
         <a className="skip-link" href="#invitation">Skip to invitation</a>
         <header className="site-header">
-          <motion.div className="site-progress" aria-hidden="true" style={{ scaleX: scrollYProgress }} />
+          <div ref={progressBar} className="site-progress" aria-hidden="true" />
           <div className="site-header-inner">
             <a href="#top" className="brand" onClick={() => setMenu(false)}><Monogram /><span>{couple}</span></a>
             <button
@@ -170,21 +233,11 @@ export default function App() {
             >
               {navigation.map(({ id, label }) => <a key={id} href={'#' + id} onClick={() => setMenu(false)}>{label}</a>)}
             </nav>
-            {musicPath && (
-              <button
-                type="button"
-                className="icon-button desktop-audio"
-                aria-label={muted ? 'Unmute music' : 'Mute music'}
-                onClick={toggleSound}
-              >
-                {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-              </button>
-            )}
           </div>
         </header>
 
         <main id="top">
-          <section ref={cover} className="cover" aria-labelledby="cover-title">
+          <section className="cover" aria-labelledby="cover-title">
             <div className="cover-shell">
               <div className="cover-copy">
                 <Ornament className="cover-ornament" />
@@ -208,14 +261,15 @@ export default function App() {
               <div className="cover-art" aria-hidden="true">
                 <div className="arch-border" />
                 <div className="cover-portrait">
-                  <motion.img
-                    src="/media/couple.jpg"
+                  <img
+                    src="/media/couple.webp"
+                    srcSet="/media/couple-sm.webp 480w, /media/couple.webp 802w"
+                    sizes="(max-width: 740px) 76vw, 414px"
+                    width={802}
+                    height={1024}
                     alt={couple}
-                    fetchPriority="high"
-                    style={{ y: reduceMotion ? 0 : portraitOffset }}
-                    initial={{ scale: reduceMotion ? 1 : 1.06 }}
-                    animate={{ scale: reduceMotion ? 1 : 1.01 }}
-                    transition={{ duration: reduceMotion ? 0 : 2.2 }}
+                    decoding="async"
+                    fetchPriority="low"
                   />
                 </div>
                 <span className="art-spark art-spark-top">✦</span>
@@ -232,13 +286,7 @@ export default function App() {
           </div>
 
           <section id="invitation" className="invitation-section section-space">
-            <motion.div
-              className="invitation-card"
-              initial={false}
-              whileInView={reduceMotion ? undefined : { opacity: [0.82, 1], y: [14, 0] }}
-              viewport={{ once: true, amount: 0.22 }}
-              transition={{ duration: 0.75 }}
-            >
+            <div ref={inviteCard} className={'invitation-card' + (cardVisible ? ' is-in-view' : '')}>
               <div className="card-border" />
               <FloralCorner className="corner corner-top-left" />
               <FloralCorner className="corner corner-top-right" />
@@ -255,7 +303,7 @@ export default function App() {
               </div>
               <p>we joyfully invite you to celebrate<br />the beginning of our forever.</p>
               <p>With love in our hearts, we request the pleasure<br className="wide-break" /> of your company as we celebrate our wedding.</p>
-            </motion.div>
+            </div>
           </section>
 
           <section className="countdown-section section-space" id="details">
@@ -286,7 +334,18 @@ export default function App() {
           </section>
 
           <section className="venue" id="venue">
-            <div className="venue-art" aria-hidden="true"><img src="/media/petals.webp" alt="" loading="lazy" /></div>
+            <div className="venue-art">
+              <img
+                src="/media/venue.webp"
+                srcSet="/media/venue-sm.webp 640w, /media/venue.webp 1024w"
+                sizes="(max-width: 740px) 100vw, 50vw"
+                width={1024}
+                height={700}
+                alt={wedding.venue}
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
             <div className="venue-copy">
               <MapPin size={30} strokeWidth={1.35} />
               <span className="eyebrow">The Venue</span>
@@ -306,15 +365,7 @@ export default function App() {
             <p className="closing-names script">{couple}</p>
             <div className="closing-actions">
               <button type="button" className="button button-outline" onClick={replayCinema}><RotateCcw size={16} /> Replay Invitation</button>
-              <button type="button" className="button button-outline" onClick={share}><Share2 size={16} /> Share Invitation</button>
             </div>
-            {manualShare && (
-              <label className="manual-share">
-                Copy the invitation link
-                <input value={manualShare} readOnly onFocus={(event) => event.currentTarget.select()} />
-              </label>
-            )}
-            <span className="share-status" role="status">{shareStatus}</span>
           </section>
         </main>
 
@@ -324,12 +375,16 @@ export default function App() {
         </footer>
       </div>
 
-      {musicPath && <audio ref={audio} src={musicPath} loop preload="none" />}
-      {musicError && !isIntroVisible && !muted && (
-        <button type="button" className="audio-retry button button-gold" onClick={playMusic}>
-          Resume music <Volume2 size={16} />
-        </button>
-      )}
+      <audio ref={audio} loop preload="none" aria-hidden="true">
+        {CUSTOM_MUSIC_SRC ? (
+          <source src={CUSTOM_MUSIC_SRC} />
+        ) : (
+          <>
+            <source src="/media/wedding-music.m4a" type="audio/mp4" />
+            <source src="/media/wedding-music.mp3" type="audio/mpeg" />
+          </>
+        )}
+      </audio>
       {isIntroVisible && (
         <Cinema
           key={replayKey}
@@ -338,6 +393,16 @@ export default function App() {
           onPetalsEnded={handlePetalsEnded}
         />
       )}
+      <button
+        type="button"
+        className={'floating-music-btn' + (isMuted ? ' is-muted' : '')}
+        onClick={toggleMusicMute}
+        aria-label={isMuted ? 'Unmute music' : 'Mute music'}
+        aria-pressed={isMuted}
+        title={isMuted ? 'Unmute music' : 'Mute music'}
+      >
+        {isMuted ? <VolumeX size={19} strokeWidth={1.75} aria-hidden="true" /> : <Volume2 size={19} strokeWidth={1.75} aria-hidden="true" />}
+      </button>
     </>
   )
 }

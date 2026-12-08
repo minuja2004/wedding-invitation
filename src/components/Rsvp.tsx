@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Send } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { closesAt, couple, replyDate, weddingConfig } from '../wedding'
 import { Ornament, Petals } from './Artwork'
 
@@ -31,7 +30,6 @@ export default function Rsvp() {
   const inFlight = useRef(false)
   const clockOffset = useRef(0)
   const result = useRef<HTMLDivElement>(null)
-  const reduceMotion = useReducedMotion()
 
   useEffect(() => {
     function checkDeadline() {
@@ -188,13 +186,7 @@ export default function Rsvp() {
       </div>
       <div className="rsvp-card">
         {saved ? (
-          <motion.div
-            className="rsvp-result"
-            ref={result}
-            tabIndex={-1}
-            initial={{ opacity: 0, y: reduceMotion ? 0 : 12 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
+          <div className="rsvp-result rsvp-fade-in" ref={result} tabIndex={-1}>
             <Petals />
             <Check size={36} />
             <h3>Thank You</h3>
@@ -202,7 +194,7 @@ export default function Rsvp() {
               Thank you for your response! Your RSVP has been successfully submitted.
             </p>
             <p className="script">{couple}</p>
-          </motion.div>
+          </div>
         ) : closed ? (
           <div className="rsvp-result">
             <h3>RSVPs are now closed</h3>
@@ -259,45 +251,36 @@ export default function Rsvp() {
 
                 {/* 2. Dynamic Guest Name Fields */}
                 <div className="guest-names-group" aria-live="polite">
-                  <AnimatePresence initial={false}>
-                    {guestNames.map((nameValue, index) => {
-                      const inputId = `rsvp-guest-name-${index + 1}`
-                      const errorId = `${inputId}-error`
-                      const fieldError = fieldErrors.guestNames[index]
-                      return (
-                        <motion.div
-                          key={inputId}
-                          className="guest-name-item"
-                          initial={reduceMotion ? false : { opacity: 0, y: -8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={reduceMotion ? undefined : { opacity: 0, y: -6 }}
-                          transition={{ duration: reduceMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
-                        >
-                          <label className="field" htmlFor={inputId}>
-                            <span>{`Guest ${index + 1} Name`}</span>
-                            <input
-                              id={inputId}
-                              name={`guestName${index + 1}`}
-                              type="text"
-                              autoComplete={index === 0 ? 'name' : 'off'}
-                              maxLength={120}
-                              required
-                              value={nameValue}
-                              onChange={(event) => handleGuestNameChange(index, event.target.value)}
-                              placeholder={`Enter Guest ${index + 1} full name`}
-                              aria-invalid={Boolean(fieldError)}
-                              aria-describedby={fieldError ? errorId : undefined}
-                            />
-                            {fieldError && (
-                              <span id={errorId} className="field-error" role="alert">
-                                {fieldError}
-                              </span>
-                            )}
-                          </label>
-                        </motion.div>
-                      )
-                    })}
-                  </AnimatePresence>
+                  {guestNames.map((nameValue, index) => {
+                    const inputId = `rsvp-guest-name-${index + 1}`
+                    const errorId = `${inputId}-error`
+                    const fieldError = fieldErrors.guestNames[index]
+                    return (
+                      <div key={inputId} className="guest-name-item">
+                        <label className="field" htmlFor={inputId}>
+                          <span>{`Guest ${index + 1} Name`}</span>
+                          <input
+                            id={inputId}
+                            name={`guestName${index + 1}`}
+                            type="text"
+                            autoComplete={index === 0 ? 'name' : 'off'}
+                            maxLength={120}
+                            required
+                            value={nameValue}
+                            onChange={(event) => handleGuestNameChange(index, event.target.value)}
+                            placeholder={`Enter Guest ${index + 1} full name`}
+                            aria-invalid={Boolean(fieldError)}
+                            aria-describedby={fieldError ? errorId : undefined}
+                          />
+                          {fieldError && (
+                            <span id={errorId} className="field-error" role="alert">
+                              {fieldError}
+                            </span>
+                          )}
+                        </label>
+                      </div>
+                    )
+                  })}
                 </div>
 
                 {/* 3. A Message for the Couple (Optional) */}
@@ -333,7 +316,7 @@ export default function Rsvp() {
               {error && <p className="form-error" role="alert">{error}</p>}
 
               <button
-                className="button button-dark rsvp-submit w-full"
+                className="button button-dark rsvp-submit"
                 type="submit"
                 disabled={saving || availability !== 'ready'}
               >

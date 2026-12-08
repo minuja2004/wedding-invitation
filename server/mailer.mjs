@@ -1,3 +1,4 @@
+import nodemailer from 'nodemailer'
 import { wedding } from './validation.mjs'
 
 export const DEFAULT_RECIPIENT = 'chanithalakwan@gmail.com'
@@ -191,6 +192,48 @@ export function createFormSubmitMailer({
       }
 
       return { id: null, to, subject }
+    },
+  }
+}
+
+export function createSmtpMailer({
+  user = DEFAULT_RECIPIENT,
+  pass,
+  to = DEFAULT_RECIPIENT,
+  host = 'smtp.gmail.com',
+  port = 465,
+  secure = port === 465,
+  transport,
+} = {}) {
+  const normalizedPass = typeof pass === 'string' ? pass.replace(/\s+/g, '') : ''
+  if (!transport && (!user || !normalizedPass)) return undefined
+
+  const transporter = transport || nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user, pass: normalizedPass },
+    connectionTimeout: 12_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  })
+
+  return {
+    provider: 'smtp',
+    recipient: to,
+    async sendRsvpNotification(rsvp, submittedAt) {
+      const { subject, text, html } = buildRsvpEmail(rsvp, submittedAt)
+      const info = await transporter.sendMail({
+        from: `Wedding Invitation <${user}>`,
+        to,
+        subject,
+        text,
+        html,
+        headers: {
+          'X-Entity-Ref-ID': `rsvp-${rsvp.requestId}`,
+        },
+      })
+      return { id: info?.messageId || null, to, subject }
     },
   }
 }

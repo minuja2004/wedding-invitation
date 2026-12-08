@@ -1,6 +1,5 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
 import wedding from './shared/wedding.json'
 
 const escape = (value: string) => value.replace(/[&<>"']/g, (character) =>
@@ -18,7 +17,7 @@ export default defineConfig(({ mode }) => {
     '<meta ' + attribute + '="' + key + '" content="' + escape(value) + '">'
 
   return {
-    plugins: [react(), tailwindcss(), {
+    plugins: [react(), {
       name: 'wedding-metadata',
       transformIndexHtml(html) {
         const tags = [
@@ -45,6 +44,9 @@ export default defineConfig(({ mode }) => {
         return html.replace('<!-- wedding-metadata -->', tags.join('\n    '))
       },
     }],
+    build: {
+      target: 'es2020',
+      cssMinify: true,
+    },
   }
 })
-

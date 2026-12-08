@@ -14,18 +14,30 @@ async function completeIntro(page) {
   assert.equal(await page.locator('.invitation-site').evaluate(el => getComputedStyle(el).visibility), 'hidden')
   await page.waitForFunction(() => {
     const palace = document.querySelector('.intro-video-palace')
-    return palace && palace.tagName === 'VIDEO' && palace.currentSrc.endsWith('palace.mp4') && getComputedStyle(palace).objectFit === 'cover'
+    return palace && palace.tagName === 'VIDEO' && /palace(-mobile)?\.mp4$/.test(palace.currentSrc) && getComputedStyle(palace).objectFit === 'cover'
   })
   const openButton = page.getByRole('button', { name: 'Open Invitation' })
   await openButton.waitFor({ state: 'visible' })
   await openButton.click()
 
-  // palace.mp4 pauses and petals.mp4 starts playing
+  // palace.mp4 pauses and petals.mp4 starts playing while single background audio stays active at 40%
   await page.waitForFunction(() => {
     const palace = document.querySelector('.intro-video-palace')
     const petals = document.querySelector('.intro-video-petals')
-    return palace?.paused === true && petals?.currentSrc.endsWith('petals.mp4') && Number.isFinite(petals.duration) && petals.currentTime > 0
+    const audios = document.querySelectorAll('audio')
+    const audio = audios[0]
+    return (
+      palace?.paused === true &&
+      /petals(-mobile)?\.mp4$/.test(petals?.currentSrc || '') &&
+      Number.isFinite(petals.duration) &&
+      petals.currentTime > 0 &&
+      audios.length === 1 &&
+      Math.abs(audio.volume - 0.4) < 0.001 &&
+      audio.loop === true &&
+      audio.paused === false
+    )
   })
+  const timeBeforeReveal = await page.locator('audio').evaluate((el) => el.currentTime)
 
   // Advance near the natural end of petals.mp4 so the ended event triggers cleanly
   await page.locator('.intro-video-petals').evaluate(video => {
@@ -34,6 +46,45 @@ async function completeIntro(page) {
 
   await stage.waitFor({ state: 'detached', timeout: 8000 })
   assert.equal(await page.locator('.invitation-site').evaluate(el => getComputedStyle(el).visibility), 'visible')
+  const audioAfterReveal = await page.locator('audio').evaluate((el) => ({
+    count: document.querySelectorAll('audio').length,
+    paused: el.paused,
+    muted: el.muted,
+    volume: el.volume,
+    currentTime: el.currentTime,
+  }))
+  assert.equal(audioAfterReveal.count, 1)
+  assert.equal(audioAfterReveal.paused, false)
+  assert.equal(audioAfterReveal.muted, false)
+  assert.equal(audioAfterReveal.volume, 0.4)
+  assert.equal(audioAfterReveal.currentTime >= timeBeforeReveal, true)
+
+  // Floating mute / unmute button controls the single audio instance without resetting playback
+  const muteBtn = page.getByRole('button', { name: 'Mute music' })
+  await muteBtn.waitFor({ state: 'visible' })
+  await muteBtn.click()
+  const mutedState = await page.locator('audio').evaluate((el) => ({
+    muted: el.muted,
+    currentTime: el.currentTime,
+  }))
+  assert.equal(mutedState.muted, true)
+  assert.equal(mutedState.currentTime >= audioAfterReveal.currentTime, true)
+
+  const unmuteBtn = page.getByRole('button', { name: 'Unmute music' })
+  await unmuteBtn.waitFor({ state: 'visible' })
+  await unmuteBtn.click()
+  const unmutedState = await page.locator('audio').evaluate((el) => ({
+    count: document.querySelectorAll('audio').length,
+    muted: el.muted,
+    paused: el.paused,
+    volume: el.volume,
+    currentTime: el.currentTime,
+  }))
+  assert.equal(unmutedState.count, 1)
+  assert.equal(unmutedState.muted, false)
+  assert.equal(unmutedState.paused, false)
+  assert.equal(unmutedState.volume, 0.4)
+  assert.equal(unmutedState.currentTime >= mutedState.currentTime, true)
 }
 
 const browser = await chromium.launch({ channel: 'chrome' })
@@ -131,6 +182,9 @@ try {
     await guestSelect.selectOption('2')
     const messageBox = page.getByLabel(/A Message for the Couple/)
     assert.equal(await messageBox.getAttribute('placeholder'), 'Write your wishes for the happy couple...')
+    await page.locator('#venue').scrollIntoViewIfNeeded()
+    await page.locator('#venue img').evaluate(img => img.decode())
+    await page.locator('#venue').screenshot({ path: '.qa/' + name + '-venue.png', animations: 'disabled' })
     await page.locator('#rsvp').scrollIntoViewIfNeeded()
     await page.locator('#rsvp').screenshot({ path: '.qa/' + name + '-rsvp.png', animations: 'disabled' })
     assert.deepEqual(errors, [])
