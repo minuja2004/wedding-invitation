@@ -10,6 +10,7 @@ const valid = {
   requestId: randomUUID(),
   guests: 2,
   guestNames: ['  Amaya Perera  ', '  Kasun Silva  '],
+  poruwaAttendance: 'yes',
 }
 const origin = 'https://wedding.example'
 const adminToken = 'an-admin-test-token-that-is-at-least-32-characters'
@@ -22,33 +23,44 @@ test('Sri Lanka’s RSVP cutoff is midnight following 1 February, independent of
   assert.equal(ceremony.toISOString(), '2027-02-18T04:42:00.000Z')
 })
 
-test('validation enforces 1 to 4 guests and matching guest names', () => {
-  assert.equal(MAX_GUESTS, 4)
+test('validation enforces 1 to 6 guests, matching guest names, and Poruwa attendance', () => {
+  assert.equal(MAX_GUESTS, 6)
   const parsed = validateRsvp(valid)
   assert.deepEqual(parsed.value.guestNames, ['Amaya Perera', 'Kasun Silva'])
   assert.equal(parsed.value.fullName, 'Amaya Perera')
   assert.equal(parsed.value.guests, 2)
+  assert.equal(parsed.value.poruwaAttendance, 'yes')
   assert.equal(parsed.value.status, 'accepted')
 
-  const sinhala = validateRsvp({ requestId: randomUUID(), guests: 1, guestNames: ['  කමල්  '] })
-  assert.deepEqual(sinhala.value.guestNames, ['කමල්'])
-
-  const fourGuests = validateRsvp({
+  const sinhala = validateRsvp({
     requestId: randomUUID(),
-    guests: 4,
-    guestNames: ['Guest One', 'Guest Two', 'Guest Three', 'Guest Four'],
+    guests: 1,
+    guestNames: ['  කමල්  '],
+    poruwaAttendance: 'no',
   })
-  assert.equal(fourGuests.value.guests, 4)
-  assert.equal(fourGuests.value.guestNames.length, 4)
+  assert.deepEqual(sinhala.value.guestNames, ['කමල්'])
+  assert.equal(sinhala.value.poruwaAttendance, 'no')
+
+  const sixGuests = validateRsvp({
+    requestId: randomUUID(),
+    guests: 6,
+    guestNames: ['Guest One', 'Guest Two', 'Guest Three', 'Guest Four', 'Guest Five', 'Guest Six'],
+    poruwaAttendance: 'yes',
+  })
+  assert.equal(sixGuests.value.guests, 6)
+  assert.equal(sixGuests.value.guestNames.length, 6)
 
   for (const changes of [
     { guests: 0, guestNames: [] },
-    { guests: 5, guestNames: ['A', 'B', 'C', 'D', 'E'] },
+    { guests: 7, guestNames: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] },
     { guests: '2', guestNames: ['Amaya', 'Kasun'] },
     { guests: 2, guestNames: ['Only One'] },
     { guests: 2, guestNames: ['Amaya', '   '] },
     { guests: 2, guestNames: ['Amaya', '<>'] },
     { guests: 2, guestNames: 'Amaya' },
+    { poruwaAttendance: '' },
+    { poruwaAttendance: 'maybe' },
+    { poruwaAttendance: undefined },
     { message: 'a'.repeat(1001) },
     { website: 'spam' },
     { requestId: undefined },
@@ -211,7 +223,7 @@ test('RSVP HTTP flow saves to database, sends one email notification, and dedupl
   assert.equal(availability.closed, false)
   assert.equal(availability.serverTime, now)
   assert.equal((await post(valid, 'https://untrusted.example')).status, 403)
-  assert.equal((await post({ ...valid, guests: 5, guestNames: ['A', 'B', 'C', 'D', 'E'] })).status, 400)
+  assert.equal((await post({ ...valid, guests: 7, guestNames: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] })).status, 400)
   assert.equal((await post({ ...valid, guests: 3, guestNames: ['Amaya', 'Kasun'] })).status, 400)
 
   const body = { ...valid, message: '<em>Congratulations!</em>' }
@@ -277,7 +289,7 @@ test('email delivery failure is reported honestly and can succeed on retry witho
   context.after(() => server.close())
   await once(server, 'listening')
   const url = 'http://127.0.0.1:' + server.address().port
-  const payload = { requestId: randomUUID(), guests: 1, guestNames: ['Nimali Fernando'], message: 'See you there!' }
+  const payload = { requestId: randomUUID(), guests: 1, guestNames: ['Nimali Fernando'], poruwaAttendance: 'yes', message: 'See you there!' }
 
   const failed = await fetch(url + '/api/rsvp', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(payload),
@@ -318,7 +330,7 @@ test('email-only mode (without MongoDB) delivers one email and prevents duplicat
   context.after(() => server.close())
   await once(server, 'listening')
   const url = 'http://127.0.0.1:' + server.address().port
-  const payload = { requestId: randomUUID(), guests: 3, guestNames: ['Guest A', 'Guest B', 'Guest C'] }
+  const payload = { requestId: randomUUID(), guests: 3, guestNames: ['Guest A', 'Guest B', 'Guest C'], poruwaAttendance: 'no' }
 
   const status = await (await fetch(url + '/api/rsvp/status')).json()
   assert.equal(status.configured, true)
