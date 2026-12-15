@@ -1148,6 +1148,107 @@ section { position: relative; }
   font-weight: 600;
   color: #8c2f34;
 }
+.poruwa-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.field-legend {
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 .5rem;
+  font-size: .925rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+.attendance-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+.attendance-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  min-height: 50px;
+  padding: .75rem 1rem;
+  border: 1px solid rgba(172, 135, 111, 0.58);
+  border-radius: 8px;
+  background: #fffdf9;
+  color: var(--ink);
+  font-size: .95rem;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color .2s ease, background-color .2s ease, box-shadow .2s ease, color .2s ease;
+}
+.attendance-option input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+.attendance-radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(154, 116, 86, 0.75);
+  background: #fffdf9;
+  display: inline-grid;
+  place-items: center;
+  transition: border-color .2s ease, background-color .2s ease;
+}
+.attendance-radio::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3f241e;
+  transform: scale(0);
+  transition: transform .18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.attendance-option:hover {
+  border-color: #b47c44;
+  background: #fff9ef;
+}
+.attendance-option:has(input:focus-visible) {
+  border-color: #b47c44;
+  box-shadow: 0 0 0 3px rgba(213, 154, 88, 0.24);
+}
+.attendance-option.is-selected {
+  border-color: #8c5a32;
+  background: linear-gradient(180deg, #fcf2e3, #f6e7d1);
+  color: #2b1812;
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgba(140, 90, 50, 0.45), 0 6px 16px rgba(99, 67, 49, 0.1);
+}
+.attendance-option.is-selected .attendance-radio {
+  border-color: #3f241e;
+  background: #fffaf1;
+}
+.attendance-option.is-selected .attendance-radio::after {
+  transform: scale(1);
+}
+.attendance-option.is-invalid {
+  border-color: #a63d42;
+  background: #fff9f8;
+}
+.poruwa-fieldset .field-error {
+  display: block;
+  margin-top: .45rem;
+}
+@media (max-width: 480px) {
+  .attendance-options {
+    grid-template-columns: 1fr;
+  }
+}
 .rsvp-submit {
   width: 100%;
   border-radius: 8px;

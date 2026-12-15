@@ -152,34 +152,50 @@ try {
     const guestSelect = page.getByLabel('How many people will be attending?')
     assert.deepEqual(
       await guestSelect.locator('option').evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean)),
-      ['1', '2', '3', '4'],
+      ['1', '2', '3', '4', '5', '6'],
     )
-    assert.equal(await page.getByLabel('Guest 1 Name').isVisible(), true)
-    assert.equal(await page.getByLabel('Guest 2 Name').count(), 0)
+    assert.deepEqual(
+      await guestSelect.locator('option').evaluateAll((opts) => opts.filter((o) => o.value).map((o) => o.textContent?.trim())),
+      ['1 Person', '2 People', '3 People', '4 People', '5 People', '6 People'],
+    )
+    assert.equal(await page.getByLabel('Guest 1 Name').count(), 0)
 
-    await guestSelect.selectOption('4')
-    for (const i of [1, 2, 3, 4]) {
+    // Submitting with missing required fields shows validation messages
+    await submitButton.click()
+    await page.getByText('Please select how many people will be attending (1 to 6).').waitFor({ state: 'visible' })
+    await page.getByText('Please select whether you will be attending the Poruwa Ceremony.').waitFor({ state: 'visible' })
+
+    await guestSelect.selectOption('6')
+    for (const i of [1, 2, 3, 4, 5, 6]) {
       await page.getByLabel(`Guest ${i} Name`).waitFor({ state: 'visible' })
     }
     await page.getByLabel('Guest 1 Name').fill('Amaya Perera')
     await page.getByLabel('Guest 2 Name').fill('Kasun Silva')
     await page.getByLabel('Guest 3 Name').fill('Nimali Fernando')
     await page.getByLabel('Guest 4 Name').fill('Ruwan Jayawardena')
+    await page.getByLabel('Guest 5 Name').fill('Dilshan Perera')
+    await page.getByLabel('Guest 6 Name').fill('Kavindi Silva')
 
     // Decreasing guest count hides extra inputs and clears their values
     await guestSelect.selectOption('2')
-    await page.getByLabel('Guest 3 Name').waitFor({ state: 'detached' })
-    await page.getByLabel('Guest 4 Name').waitFor({ state: 'detached' })
-    assert.equal(await page.getByLabel('Guest 3 Name').count(), 0)
-    assert.equal(await page.getByLabel('Guest 4 Name').count(), 0)
+    for (const i of [3, 4, 5, 6]) {
+      await page.getByLabel(`Guest ${i} Name`).waitFor({ state: 'detached' })
+      assert.equal(await page.getByLabel(`Guest ${i} Name`).count(), 0)
+    }
     assert.equal(await page.getByLabel('Guest 1 Name').inputValue(), 'Amaya Perera')
     assert.equal(await page.getByLabel('Guest 2 Name').inputValue(), 'Kasun Silva')
 
-    await guestSelect.selectOption('4')
-    assert.equal(await page.getByLabel('Guest 3 Name').inputValue(), '')
-    assert.equal(await page.getByLabel('Guest 4 Name').inputValue(), '')
+    await guestSelect.selectOption('6')
+    for (const i of [3, 4, 5, 6]) {
+      assert.equal(await page.getByLabel(`Guest ${i} Name`).inputValue(), '')
+    }
 
     await guestSelect.selectOption('2')
+    const poruwaYes = page.getByLabel('Yes, I will attend.')
+    const poruwaNo = page.getByLabel('No, I will not attend.')
+    await poruwaYes.check({ force: true })
+    assert.equal(await poruwaYes.isChecked(), true)
+    assert.equal(await poruwaNo.isChecked(), false)
     const messageBox = page.getByLabel(/A Message for the Couple/)
     assert.equal(await messageBox.getAttribute('placeholder'), 'Write your wishes for the happy couple...')
     await page.locator('#venue').scrollIntoViewIfNeeded()
@@ -187,6 +203,71 @@ try {
     await page.locator('#venue').screenshot({ path: '.qa/' + name + '-venue.png', animations: 'disabled' })
     await page.locator('#rsvp').scrollIntoViewIfNeeded()
     await page.locator('#rsvp').screenshot({ path: '.qa/' + name + '-rsvp.png', animations: 'disabled' })
+
+    // Verify WhatsApp submission URL format (with empty message -> "No message provided.")
+    const capturedWhatsAppUrls = []
+    await page.route('https://wa.me/**', async (route) => {
+      capturedWhatsAppUrls.push(route.request().url())
+      await route.fulfill({ status: 204 })
+    })
+    await submitButton.click()
+    await page.waitForTimeout(150)
+    assert.equal(capturedWhatsAppUrls.length, 1)
+    assert.match(capturedWhatsAppUrls[0], /^https:\/\/wa\.me\/393888538930\?text=/)
+    const decodedEmpty = decodeURIComponent(capturedWhatsAppUrls[0].split('?text=')[1] || '')
+    assert.equal(
+      decodedEmpty,
+      [
+        '*NEW WEDDING RSVP* 💍',
+        '',
+        '*Number of Guests:* 2',
+        '',
+        '*Guest Names:*',
+        '1. Amaya Perera',
+        '2. Kasun Silva',
+        '',
+        '*Poruwa Ceremony Attendance:* Yes, I will attend',
+        '',
+        '*A Message for the Couple:*',
+        'No message provided.',
+      ].join('\n'),
+    )
+
+    // Verify 6 guests + "No, I will not attend." + custom message
+    await guestSelect.selectOption('6')
+    await page.getByLabel('Guest 3 Name').fill('Nimali Fernando')
+    await page.getByLabel('Guest 4 Name').fill('Ruwan Jayawardena')
+    await page.getByLabel('Guest 5 Name').fill('Dilshan Perera')
+    await page.getByLabel('Guest 6 Name').fill('Kavindi Silva')
+    await poruwaNo.check({ force: true })
+    assert.equal(await poruwaNo.isChecked(), true)
+    assert.equal(await poruwaYes.isChecked(), false)
+    await messageBox.fill('Wishing you both a lifetime of happiness!')
+    await submitButton.click()
+    await page.waitForTimeout(150)
+    assert.equal(capturedWhatsAppUrls.length, 2)
+    const decodedSix = decodeURIComponent(capturedWhatsAppUrls[1].split('?text=')[1] || '')
+    assert.equal(
+      decodedSix,
+      [
+        '*NEW WEDDING RSVP* 💍',
+        '',
+        '*Number of Guests:* 6',
+        '',
+        '*Guest Names:*',
+        '1. Amaya Perera',
+        '2. Kasun Silva',
+        '3. Nimali Fernando',
+        '4. Ruwan Jayawardena',
+        '5. Dilshan Perera',
+        '6. Kavindi Silva',
+        '',
+        '*Poruwa Ceremony Attendance:* No, I will not attend',
+        '',
+        '*A Message for the Couple:*',
+        'Wishing you both a lifetime of happiness!',
+      ].join('\n'),
+    )
     assert.deepEqual(errors, [])
     await page.close()
     console.log(name + ' passed')

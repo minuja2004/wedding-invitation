@@ -18,6 +18,7 @@ function payloadSignature(value) {
   return JSON.stringify({
     guests: value.guests,
     guestNames: value.guestNames,
+    poruwaAttendance: value.poruwaAttendance,
     message: value.message,
   })
 }
