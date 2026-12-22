@@ -142,7 +142,7 @@ try {
     assert.match(await page.getByRole('link', { name: 'Get Directions' }).getAttribute('href'), /Saminro%20Grand%20Palace%2C%20Makola/)
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Add to Calendar' }).click()])
     const ics = await readFile(await download.path(), 'utf8')
-    assert.match(ics, /DTSTART:20270218T044200Z\r\n/)
+    assert.match(ics, /DTSTART:20270218T043000Z\r\n/)
     assert.match(ics, new RegExp(`SUMMARY:${expectedTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\r\\n`))
     assert.doesNotMatch(ics, /DTEND/)
     const submitButton = page.getByRole('button', { name: 'Submit RSVP' })

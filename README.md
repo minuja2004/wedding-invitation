@@ -19,7 +19,7 @@ To test the API, set `VITE_RSVP_API_URL=http://localhost:3001` in `.env` and res
 ## Edit the invitation
 
 - Edit `shared/wedding.json` to set the full names, parent wording, date, times, venue, RSVP cutoff, or guest limit. The invitation currently uses the placeholder names specified in the build brief. The optional short-name fields control decorative copy, while full names appear on the formal card and in the calendar download.
-- The countdown and calendar begin at 10:12 AM Sri Lanka time on 18 February 2027, equivalent to 04:42 UTC. RSVP closes at midnight at the end of 1 February in Sri Lanka, equivalent to 18:30 UTC on 1 February. Leave `calendarEnd` empty until an end time is confirmed.
+- The countdown and calendar begin at 10:00 AM Sri Lanka time on 18 February 2027, equivalent to 04:30 UTC. RSVP closes at midnight at the end of 1 February in Sri Lanka, equivalent to 18:30 UTC on 1 February. Leave `calendarEnd` empty until an end time is confirmed.
 - Keep `calendarUid` stable as you edit the invitation. Calendar clients use it to identify the same event.
 - `public/media/` contains the optimized versions of both supplied clips, stills, and a social card. The opening waits for guest interaction before requesting video. Intro audio starts muted and can be enabled in the player. For optional music after the intro, place a properly licensed file under `public/media/` and set `VITE_MUSIC_PATH` to its root-relative path.
 - Change the favicon at `public/favicon.svg`. Set `VITE_SITE_URL` to the final frontend origin for the canonical link, social card URL, and shared invitation link. To change the social card artwork, replace `public/media/social.jpg` with a 1200 × 630 image or set a different path in the wedding configuration.

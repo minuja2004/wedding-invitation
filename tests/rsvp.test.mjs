@@ -20,7 +20,7 @@ test('Sri Lanka’s RSVP cutoff is midnight following 1 February, independent of
   assert.equal(isClosed(closesAt - 1), false)
   assert.equal(isClosed(closesAt), true)
   const ceremony = new Date(wedding.date + 'T' + wedding.schedule[0].time + ':00' + wedding.offset)
-  assert.equal(ceremony.toISOString(), '2027-02-18T04:42:00.000Z')
+  assert.equal(ceremony.toISOString(), '2027-02-18T04:30:00.000Z')
 })
 
 test('validation enforces 1 to 6 guests, matching guest names, and Poruwa attendance', () => {
